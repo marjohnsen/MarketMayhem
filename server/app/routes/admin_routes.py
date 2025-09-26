@@ -1,4 +1,4 @@
-from typing import Any, Dict, Tuple
+from typing import Any, Dict
 
 from flask import Blueprint, Response, jsonify, request
 
@@ -9,6 +9,14 @@ from app.validators import AdminValidators
 from game.engine import GameEngine
 
 admin_routes = Blueprint("admin_routes", __name__)
+
+
+@admin_routes.route("/check_admin_connection", methods=["POST"])
+def check_admin_connection() -> Response:
+    data: Dict[str, Any] = request.get_json() or {}
+    validators = AdminValidators(data)
+    validators.require_fields(["admin_key"]).validate_admin_key().check_errors()
+    return Response(status=200)
 
 
 @admin_routes.route("/create_game", methods=["POST"])

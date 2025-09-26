@@ -11,6 +11,14 @@ from app.validators import GameValidators
 game_routes = Blueprint("game_routes", __name__)
 
 
+@game_routes.route("/check_game_connection", methods=["POST"])
+def check_game_connection() -> Response:
+    data: Dict[str, Any] = request.get_json() or {}
+    validators = GameValidators(data)
+    validators.require_fields(["game_key"]).validate_game_key().check_errors()
+    return Response(status=200)
+
+
 @game_routes.route("/join_game", methods=["POST"])
 def join_game() -> Response:
     data: Dict[str, Any] = request.get_json() or {}

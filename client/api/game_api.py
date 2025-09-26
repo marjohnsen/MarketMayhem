@@ -1,13 +1,23 @@
+from typing import Any, Dict, Union
+
 import requests
-from typing import Optional, Dict, Any
-from singleton import SingletonMeta
+from api.interface import APIInterface
 
 
-class GameAPI(metaclass=SingletonMeta):
-    def __init__(self, server_address: str, game_key: str) -> None:
-        self.server_address: str = server_address
-        self.game_key: str = game_key
-        self.player_key: Optional[str] = None
+class GameAPI(APIInterface):
+    def __init__(self) -> None:
+        self.server_address: Union[str, None] = None
+        self.game_key: Union[str, None] = None
+        self.player_key: Union[str, None] = None
+
+    def connect(self, server_address: str, game_key: str) -> int:
+        self.server_address = server_address
+        self.game_key = game_key
+        api_url = f"http://{self.server_address}/check_game_connection"
+        payload = {"game_key": self.game_key}
+        response = requests.post(api_url, json=payload)
+        response.raise_for_status()
+        return 0
 
     def join_game(self, player_name: str) -> Dict[str, Any]:
         api_url = f"http://{self.server_address}/join_game"

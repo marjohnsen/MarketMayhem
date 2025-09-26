@@ -1,13 +1,23 @@
+from typing import Any, Dict, Union
+
 import requests
-from typing import Optional, Dict, Any
-from api.singleton import SingletonMeta
+from api.interface import APIInterface
 
 
-class AdminAPI(metaclass=SingletonMeta):
-    def __init__(self, server_address: str, admin_key: str) -> None:
-        self.server_address: str = server_address
-        self.admin_key: str = admin_key
-        self.game_key: Optional[str] = None
+class AdminAPI(APIInterface):
+    def __init__(self) -> None:
+        self.server_address: Union[str, None] = None
+        self.admin_key: Union[str, None] = None
+        self.game_key: Union[str, None] = None
+
+    def connect(self, server_address: str, admin_key: str) -> int:
+        self.server_address = server_address
+        self.admin_key = admin_key
+        api_url = f"http://{self.server_address}/check_admin_connection"
+        payload = {"admin_key": self.admin_key}
+        response = requests.post(api_url, json=payload)
+        response.raise_for_status()
+        return 0
 
     def create_game(self, epochs: int, timestep: int) -> Dict[str, Any]:
         api_url = f"http://{self.server_address}/create_game"
@@ -77,11 +87,3 @@ class AdminAPI(metaclass=SingletonMeta):
             raise requests.HTTPError(f"HTTP {response.status_code}: {response.text}")
 
         return response.json()
-
-
-if __name__ == "__main__":
-    api = AdminAPI("localhost:5000", "123")
-    key = api.create_game(100, 1)
-    print(f"Game Key: {key}")
-    status = api.game_status()
-    print(f"Game Status: {status}")

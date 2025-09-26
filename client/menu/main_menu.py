@@ -1,18 +1,12 @@
 from pathlib import Path
-from typing import Any, Optional
-
 from ui.canvas import Canvas
 from ui.navigate import Navigation
-
-from menus.menu_interface import MenuInterface
+from menu.interface import MenuInterface
+from menu.registry import Menu
 
 
 class MainMenu(MenuInterface):
-    nav: Navigation
-    options: list[str]
-    header_lines: list[str]
-
-    def __init__(self) -> None:
+    def __init__(self, api_registry) -> None:
         self.options = ["Join Game", "Host Menu", "Exit"]
         self.nav = Navigation(len(self.options))
         self.header_lines = (
@@ -27,13 +21,12 @@ class MainMenu(MenuInterface):
         canvas.draw_menu(self.options, idx=self.nav.pos)
         canvas.noutrefresh()
 
-    def route(self, key: int) -> Optional[Any]:
+    def route(self, key: int) -> Menu:
         if self.nav(key) == Navigation.SELECT:
             if self.nav.pos == 0:
-                return None  # TODO: implement Join Game
+                return Menu.MAIN
             elif self.nav.pos == 1:
-                return "HostMenu"
+                return Menu.HOST
             elif self.nav.pos == 2:
-                return None
-        else:
-            return "MainMenu"
+                return Menu.EXIT
+        return Menu.MAIN

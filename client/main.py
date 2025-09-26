@@ -1,50 +1,41 @@
 import curses
-import menus
-from menus.menu_interface import MenuInterface
 from ui.canvas import Canvas
 from ui.palette import init_pairs
+from menu.interface import MenuInterface
+from menu.registry import build_menu_instance_registry, Menu
+from api.registry import build_api_instance_registry
 
 
-def main(stdscr: "curses.window") -> None:
-    """
-    Run the ncurses event loop: initialize menus, route input, and manage menu transitions.
-    """
+class MenuController:
+    def __init__(self, stdscr: curses.window) -> None:
+        self.canvas = Canvas(stdscr)
+        curses.curs_set(0)
+        init_pairs()
+        self.api = build_api_instance_registry()
+        self.menu = build_menu_instance_registry(self.api)
+        self.current_key = Menu.MAIN
+        self.current_menu: MenuInterface = self.menu[self.current_key]
 
-    canvas: Canvas = Canvas(stdscr)
-    curses.curs_set(0)
-    init_pairs()
-
-    menu_registry: dict[str, type[MenuInterface]] = {
-        name: getattr(menus, name) for name in menus.__all__
-    }
-
-    next_menu: str | None = "MainMenu"
-    current_menu: MenuInterface = menu_registry[next_menu]()
-
-    while next_menu:
-        # Instantiate only when transitioning to a new menu
-        if not isinstance(current_menu, menu_registry[next_menu]):
-            current_menu = menu_registry[next_menu]()
-
-        try:
-            # Draw the current menu
-            canvas.erase()
-            current_menu.draw(canvas)
+    def run(self) -> None:
+        while True:
+            self.canvas.erase()
+            self.current_menu.draw(self.canvas)
             curses.doupdate()
-            key = canvas.getch()
-        except RuntimeError as e:
-            # Catch navigation signal
-            key = int(str(e))
+            key = self.canvas.getch()
+            if key == curses.KEY_RESIZE:
+                self.canvas.clear()
+                self.canvas.refresh()
+                self.canvas.rebuild()
+                continue
+            next_key = self.current_menu.route(key)
+            if next_key is Menu.EXIT:
+                break
+            self.current_key = next_key
+            self.current_menu = self.menu[self.current_key]
 
-        # Rebuild canvas on resize
-        if key == curses.KEY_RESIZE:
-            canvas.clear()
-            canvas.refresh()
-            canvas.rebuild()
-            continue
 
-        # Route to the next menu
-        next_menu = current_menu.route(key)
+def main(stdscr: curses.window) -> None:
+    MenuController(stdscr).run()
 
 
 if __name__ == "__main__":
