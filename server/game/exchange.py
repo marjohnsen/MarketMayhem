@@ -9,30 +9,27 @@ from game.market import Market
 
 MAX_LEVERAGE = 10
 
+type Series = NDArray[np.float64]
+
 
 class Account(TypedDict):
-    positions: NDArray[np.float64]
+    changes: Series
     leverage: int
 
 
 class Exchange:
-    """
-    Manages interactions with the market.
-    """
-
     def __init__(self, market: Market) -> None:
         self.accounts: dict[str, Account] = {}
-        self.market: Market = market
-        self.sum_log_return: float = 0
+        self.market = market
+        self.sum_log_return = 0.0
         self.start_price = 100.0
         self._buy_volume = 0
         self._sell_volume = 0
-
         self.lock = threading.RLock()
 
     def add_player_account(self, player_key: str) -> None:
         self.accounts[player_key] = {
-            "positions": np.zeros(self.market.epochs + 1, dtype=float),
+            "changes": np.zeros(self.market.epochs + 1, dtype=float),
             "leverage": 0,
         }
 
@@ -45,17 +42,15 @@ class Exchange:
         with self.lock:
             return self.market.epoch, float(np.exp(self.sum_log_return) * self.start_price)
 
-    def get_history(
-        self,
-    ) -> tuple[NDArray[np.float64], dict[str, NDArray[np.float64]], NDArray[np.float64]]:
+    def get_history(self) -> tuple[Series, dict[str, Series], Series]:
         with self.lock:
             end = self.market.epoch + 1
+            changes = {
+                key: account["changes"][:end].copy() for key, account in self.accounts.items()
+            }
             return (
                 self.market.log_return[:end].copy(),
-                {
-                    player_key: account["positions"][:end].copy()
-                    for player_key, account in self.accounts.items()
-                },
+                changes,
                 self.market.trading_volume[:end].copy(),
             )
 
@@ -69,7 +64,7 @@ class Exchange:
             if abs(leverage) > MAX_LEVERAGE:
                 raise GameConflict(f"Trade would exceed the leverage limit of {MAX_LEVERAGE}.")
 
-            account["positions"][self.market.epoch + 1] += position
+            account["changes"][self.market.epoch + 1] += position
             account["leverage"] = leverage
             if position > 0:
                 self._buy_volume += position

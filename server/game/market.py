@@ -2,8 +2,6 @@ import numpy as np
 
 
 class Market:
-    """Simulates price movements in a financial market."""
-
     def __init__(self, epochs: int, volatility: float = 0.01, decay: float = 0.7) -> None:
         self.epoch: int = 0
         self.epochs: int = epochs

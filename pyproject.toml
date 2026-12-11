@@ -21,3 +21,6 @@ pythonpath = ["client", "server"]
 [tool.ruff]
 line-length = 100
 src = ["client", "server"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

@@ -15,8 +15,6 @@ def abort_json(message: str, status: int = 400) -> Never:
 
 
 class BaseValidators:
-    """Base class for route-specific validators."""
-
     def __init__(self) -> None:
         data = request.get_json(silent=True)
         if not isinstance(data, dict):

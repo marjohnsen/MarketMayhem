@@ -1,6 +1,6 @@
 import threading
 import time
-from typing import List, Literal, Optional
+from typing import Literal
 
 from game import GameConflict
 from game.exchange import Exchange
@@ -10,16 +10,12 @@ GameStatus = Literal["waiting", "running", "done", "stopped"]
 
 
 class GameEngine:
-    """Orchestrates the game loop."""
-
     def __init__(self, epochs: int, timestep: int) -> None:
-        self.timestep: int = timestep
+        self.timestep = timestep
         self.status: GameStatus = "waiting"
-        self.thread: Optional[threading.Thread] = None
+        self.thread: threading.Thread | None = None
         self._stop_event = threading.Event()
-
-        market = Market(epochs)
-        self.exchange: Exchange = Exchange(market)
+        self.exchange = Exchange(Market(epochs))
         self.lock = self.exchange.lock
 
     def require_status(self, *allowed: GameStatus) -> None:
@@ -45,7 +41,7 @@ class GameEngine:
                 if self.status == "running":
                     self.status = "stopped"
 
-    def start(self, player_keys: List[str]) -> None:
+    def start(self, player_keys: list[str]) -> None:
         with self.lock:
             self.require_status("waiting")
             if not player_keys:

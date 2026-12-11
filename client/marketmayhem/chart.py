@@ -49,9 +49,7 @@ class PriceHistory:
             self.points[quote.epoch] = quote.price
             self.epoch = quote.epoch
 
-    def add_history(
-        self, prices: tuple[float, ...], volume: tuple[float, ...] = ()
-    ) -> None:
+    def add_history(self, prices: tuple[float, ...], volume: tuple[float, ...] = ()) -> None:
         self.points.update(enumerate(prices))
         self.volume.update(enumerate(volume))
         self.epoch = max(self.epoch, len(prices) - 1)
@@ -60,9 +58,7 @@ class PriceHistory:
     def recent(self) -> dict[int, float]:
         first = max(0, self.epoch - INTERVAL + 1)
         return {
-            tick: self.points[tick]
-            for tick in range(first, self.epoch + 1)
-            if tick in self.points
+            tick: self.points[tick] for tick in range(first, self.epoch + 1) if tick in self.points
         }
 
     def candles(self) -> list[Candle]:
@@ -95,6 +91,22 @@ def format_volume(volume: float | None) -> str:
     return "n/a" if volume is None else f"{volume:,.0f}"
 
 
+def gutter_for(*labels: str) -> int:
+    return max(MIN_GUTTER, *(len(label) + 2 for label in labels))
+
+
+def edge_labels(top: str, bottom: str, rows: int) -> list[str]:
+    return [top if y == 0 else bottom if y == rows - 1 else "" for y in range(rows)]
+
+
+def framed(label: str, cells: list[str], gutter: int) -> str:
+    return f"{label:>{gutter - 2}} |{''.join(cells)}|"
+
+
+def rule(gutter: int, columns: int) -> str:
+    return " " * (gutter - 1) + "+" + "-" * columns + "+"
+
+
 def price_chart(points: dict[int, float], width: int, height: int) -> list[str]:
     if len(points) < 2 or width < 30 or height < 5:
         return []
@@ -103,16 +115,14 @@ def price_chart(points: dict[int, float], width: int, height: int) -> list[str]:
     first, last = ticks[0], ticks[-1]
     low, high = min(points.values()), max(points.values())
     top, bottom = format_price(high), format_price(low)
-    gutter = max(MIN_GUTTER, len(top) + 2, len(bottom) + 2)
+    gutter = gutter_for(top, bottom)
     columns, rows = width - gutter - 1, height - 2
     grid = [[" "] * columns for _ in range(rows)]
 
     def coordinates(epoch: int) -> tuple[int, int]:
         column = round((epoch - first) / (last - first) * (columns - 1))
         row = (
-            rows // 2
-            if low == high
-            else round((high - points[epoch]) / (high - low) * (rows - 1))
+            rows // 2 if low == high else round((high - points[epoch]) / (high - low) * (rows - 1))
         )
         return column, row
 
@@ -129,14 +139,14 @@ def price_chart(points: dict[int, float], width: int, height: int) -> list[str]:
         grid[y][x] = "@" if epoch == last else "*"
         previous = epoch
 
-    lines = []
-    for y, row in enumerate(grid):
-        label = top if y == 0 else bottom if y == rows - 1 else ""
-        lines.append(f"{label:>{gutter - 2}} |{''.join(row)}|")
-    lines.append(" " * (gutter - 1) + "+" + "-" * columns + "+")
+    labels = edge_labels(top, bottom, rows)
+    lines = [framed(label, row, gutter) for label, row in zip(labels, grid, strict=True)]
     times = f"Tick {first}"
-    lines.append(" " * gutter + f"{times:<{columns - len(str(last))}}{last}")
-    return lines
+    return [
+        *lines,
+        rule(gutter, columns),
+        " " * gutter + f"{times:<{columns - len(str(last))}}{last}",
+    ]
 
 
 def extremes(candles: list[Candle]) -> tuple[float, float, float]:
@@ -147,17 +157,10 @@ def extremes(candles: list[Candle]) -> tuple[float, float, float]:
     )
 
 
-def candle_chart(
-    candles: list[Candle], width: int, price_rows: int, volume_rows: int
-) -> list[str]:
-    """Candles on top, with a volume bar per candle underneath when requested."""
+def candle_chart(candles: list[Candle], width: int, price_rows: int, volume_rows: int) -> list[str]:
     # Size the gutter for every candle so the plot stays put as old candles scroll off.
     high, low, peak = extremes(candles)
-    gutter = max(
-        MIN_GUTTER,
-        *(len(label) + 2 for label in map(format_price, (high, low))),
-        len(format_volume(peak)) + 2,
-    )
+    gutter = gutter_for(format_price(high), format_price(low), format_volume(peak))
     columns = width - gutter - 1
     pitch = 4 if columns // 4 >= len(candles) else 2
     shown = candles[max(0, len(candles) - columns // pitch) :]
@@ -200,26 +203,14 @@ def candle_chart(
         start = max(0, (columns - len(message)) // 2)
         grid[price_rows // 2][start : start + len(message)] = message[:columns]
 
-    def framed(label: str, cells: list[str]) -> str:
-        return f"{label:>{gutter - 2}} |{''.join(cells)}|"
+    def panel(cells: list[list[str]], top: str, bottom: str) -> list[str]:
+        labels = edge_labels(top, bottom, len(cells)) if shown else [""] * len(cells)
+        return [framed(label, row, gutter) for label, row in zip(labels, cells, strict=True)]
 
-    rule = " " * (gutter - 1) + "+" + "-" * columns + "+"
-    lines = []
-    for y, cells in enumerate(grid):
-        label = ""
-        if shown and y in (0, price_rows - 1):
-            label = format_price(high if y == 0 else low)
-        lines.append(framed(label, cells))
+    lines = panel(grid, format_price(high), format_price(low))
     if volume_rows:
-        lines.append(rule)
-        for y, cells in enumerate(bars):
-            label = ""
-            if shown and y in (0, volume_rows - 1):
-                label = format_volume(peak) if y == 0 else "0"
-            lines.append(framed(label, cells))
-    lines.append(rule)
-    lines.append(" " * gutter + "".join(ticks))
-    return lines
+        lines += [rule(gutter, columns), *panel(bars, format_volume(peak), "0")]
+    return [*lines, rule(gutter, columns), " " * gutter + "".join(ticks)]
 
 
 def candle_title(candles: list[Candle]) -> str:
@@ -235,7 +226,6 @@ def candle_title(candles: list[Candle]) -> str:
 
 
 def market_charts(history: PriceHistory, width: int, height: int) -> list[str]:
-    """The live window above the finished candles, sized to the room available."""
     recent = history.recent()
     if len(recent) < 2 or width < 30:
         return []
@@ -243,7 +233,7 @@ def market_charts(history: PriceHistory, width: int, height: int) -> list[str]:
     candles = history.candles()
     with_volume = not candles or any(c.volume is not None for c in candles)
 
-    # Titles, axes and tick labels take 3 rows for the live chart and 3-4 for candles.
+    # Rows around the plots: title, axis, tick labels, and a divider above the volume bars.
     plot = height - 3 - (4 if with_volume else 3)
     volume_rows = max(2, min(5, plot // 4)) if with_volume else 0
     live_rows = (plot - volume_rows + 1) // 2

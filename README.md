@@ -81,7 +81,7 @@ If the server predates trading volume, the candles are drawn without volume.
 
 ## Development
 
-From the repository root, `uv sync` installs both apps and the dev tools:
+From the repository root:
 
 ```sh
 uv run pytest

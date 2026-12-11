@@ -49,9 +49,7 @@ def list_players() -> Response:
     validators.get_game()
     validators.validate_game_access()
     players = Player.query.filter_by(game_key=validators.data["game_key"]).all()
-    player_names = [player.name for player in players]
-
-    return jsonify({"players": player_names})
+    return jsonify({"players": [player.name for player in players]})
 
 
 @game_routes.route("/get_latest_price", methods=["POST"])

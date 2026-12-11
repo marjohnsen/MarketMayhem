@@ -17,9 +17,7 @@ REQUEST_TIMEOUT = (2.0, 3.0)
 
 
 class APIError(Exception):
-    def __init__(
-        self, message: str, *, status: int | None = None, uncertain: bool = False
-    ) -> None:
+    def __init__(self, message: str, *, status: int | None = None, uncertain: bool = False) -> None:
         super().__init__(message)
         self.status = status
         self.uncertain = uncertain
@@ -101,33 +99,23 @@ def text(value: object) -> str:
     return value
 
 
-def integer(value: object) -> int:
+def integer(value: object, minimum: int | None = None) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
         raise ValueError("Expected an integer.")
+    if minimum is not None and value < minimum:
+        raise ValueError(f"Expected at least {minimum}.")
     return value
 
 
-def number(value: object) -> float:
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
+def number(value: object, minimum: float | None = None) -> float:
+    if not isinstance(value, int | float) or isinstance(value, bool):
         raise ValueError("Expected a number.")
     result = float(value)
     if not isfinite(result):
         raise ValueError("Expected a finite number.")
+    if minimum is not None and result < minimum:
+        raise ValueError(f"Expected at least {minimum}.")
     return result
-
-
-def price_value(value: object) -> float:
-    price = number(value)
-    if price < 0:
-        raise ValueError("Expected a nonnegative price.")
-    return price
-
-
-def volume_value(value: object) -> float:
-    volume = number(value)
-    if volume < 0:
-        raise ValueError("Expected a nonnegative volume.")
-    return volume
 
 
 def array(value: object) -> list[object]:
@@ -145,9 +133,7 @@ def decode[T](
     try:
         return parse(response.json())
     except (ValueError, OverflowError) as error:
-        raise APIError(
-            "The server returned an invalid response.", uncertain=uncertain
-        ) from error
+        raise APIError("The server returned an invalid response.", uncertain=uncertain) from error
 
 
 def read_status(value: object) -> GameStatus:
@@ -160,33 +146,40 @@ def read_status(value: object) -> GameStatus:
 
 def read_quote(value: object) -> Quote:
     data = json_object(value)
-    epoch = integer(data.get("epoch"))
-    if epoch < 0:
-        raise ValueError("Expected a nonnegative tick.")
-    return Quote(epoch, price_value(data.get("price")))
+    return Quote(integer(data.get("epoch"), 0), number(data.get("price"), 0))
 
 
 def read_order(value: object) -> Order:
     data = json_object(value)
-    epoch = integer(data.get("epoch"))
-    if epoch < 0:
-        raise ValueError("Expected a nonnegative tick.")
-    return Order(epoch, integer(data.get("leverage")))
+    return Order(integer(data.get("epoch"), 0), integer(data.get("leverage")))
 
 
 def read_scoreboard(value: object) -> Scoreboard:
     data = json_object(value)
     price = json_object(data.get("price"))
-    players = json_object(data.get("players"))
     return Scoreboard(
-        tuple(price_value(tick) for tick in array(price.get("series"))),
-        tuple(
+        prices=tuple(number(tick, 0) for tick in array(price.get("series"))),
+        players=tuple(
             Standing(alias, number(json_object(row).get("score")))
-            for alias, row in players.items()
+            for alias, row in json_object(data.get("players")).items()
         ),
-        # Servers that predate trading volume omit it; charts then skip the bars.
-        tuple(volume_value(tick) for tick in array(price.get("volume", []))),
+        # Older servers send no volume.
+        volume=tuple(number(tick, 0) for tick in array(price.get("volume", []))),
     )
+
+
+def error_message(response: requests.Response, payload: Payload) -> str:
+    message = f"The server returned HTTP {response.status_code}."
+    try:
+        problem = response.json()
+    except requests.exceptions.JSONDecodeError:
+        problem = None
+    if isinstance(problem, dict) and isinstance(detail := problem.get("error"), str):
+        message = detail or message
+    for secret in (payload.get("admin_key"), payload.get("player_key")):
+        if isinstance(secret, str) and secret:
+            message = message.replace(secret, "[redacted]")
+    return message
 
 
 class MarketAPI:
@@ -204,29 +197,14 @@ class MarketAPI:
                 allow_redirects=False,
             )
         except requests.Timeout as error:
-            raise APIError(
-                "The server request timed out.", uncertain=mutation
-            ) from error
+            raise APIError("The server request timed out.", uncertain=mutation) from error
         except requests.RequestException as error:
             raise APIError("Could not reach the server.", uncertain=mutation) from error
 
         if 200 <= response.status_code < 300:
             return response
-        message = f"The server returned HTTP {response.status_code}."
-        try:
-            problem = response.json()
-        except requests.exceptions.JSONDecodeError:
-            problem = None
-        if isinstance(problem, dict) and isinstance(
-            detail := problem.get("error"), str
-        ):
-            message = detail or message
-        for credential_field in ("admin_key", "player_key"):
-            secret = payload.get(credential_field)
-            if isinstance(secret, str) and secret:
-                message = message.replace(secret, "[redacted]")
         raise APIError(
-            message,
+            error_message(response, payload),
             status=response.status_code,
             uncertain=mutation and response.status_code >= 500,
         )
@@ -273,15 +251,11 @@ class MarketAPI:
     def roster(self, lobby: Lobby) -> tuple[str, ...]:
         return decode(
             self.post(lobby.server, "list_players", lobby.auth()),
-            lambda value: tuple(
-                text(name) for name in array(json_object(value).get("players"))
-            ),
+            lambda value: tuple(text(name) for name in array(json_object(value).get("players"))),
         )
 
     def quote(self, lobby: Lobby) -> Quote:
-        return decode(
-            self.post(lobby.server, "get_latest_price", lobby.auth()), read_quote
-        )
+        return decode(self.post(lobby.server, "get_latest_price", lobby.auth()), read_quote)
 
     def trade(self, lobby: Lobby, position: int) -> Order:
         response = self.post(
@@ -298,9 +272,9 @@ class MarketAPI:
 
 class HTTPWorker:
     def __init__(self) -> None:
-        self.jobs: PriorityQueue[
-            tuple[int, int, Callable[[MarketAPI], None] | None]
-        ] = PriorityQueue()
+        self.jobs: PriorityQueue[tuple[int, int, Callable[[MarketAPI], None] | None]] = (
+            PriorityQueue()
+        )
         self.results: SimpleQueue[Callable[[], None]] = SimpleQueue()
         self.sequence = count()
         self.thread = Thread(target=self.run, name="marketmayhem-http", daemon=True)

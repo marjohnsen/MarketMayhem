@@ -28,6 +28,10 @@ POLL_INTERVAL = 0.75
 HISTORY_INTERVAL = 1.5
 
 
+def heading(text: str) -> Row:
+    return Row(text, curses.A_BOLD, centered=True)
+
+
 class Screen(Enum):
     MENU = auto()
     HOST_SETUP = auto()
@@ -40,6 +44,34 @@ class Overlay(Enum):
     LEAVE = auto()
     ORDER_SIZE = auto()
     STANDINGS = auto()
+
+
+HEADING = heading("[ MARKET MAYHEM ]")
+HELP_VIEW = View(
+    (
+        heading("CONTROLS"),
+        *(
+            Row(line, centered=True)
+            for line in (
+                "Menus: arrows or j/k, Enter to select",
+                "Forms: j/k move, Enter or i edits, Esc stops, Ctrl-U clears",
+                "Host: Enter starts; X asks to stop the match",
+                "Trading: B buys, S sells, E changes the order size",
+                "Tab opens live standings; arrows scroll the scores",
+                "Charts: latest 30 ticks, then candles and volume (# up, : down)",
+                "Esc goes back; Ctrl-C quits without stopping the game",
+            )
+        ),
+    ),
+    footer="Esc Close help | F1 Help",
+)
+CONFIRMATIONS = {
+    Overlay.STOP: ("Stop this game?", "Enter Stop | Esc Cancel | F1 Help"),
+    Overlay.LEAVE: (
+        "Leave this lobby view? The server game will continue.",
+        "Enter Leave | Esc Cancel | F1 Help",
+    ),
+}
 
 
 @dataclass
@@ -58,6 +90,11 @@ class Match:
     @property
     def finished(self) -> bool:
         return self.status in ("done", "stopped")
+
+    def record(self, board: Scoreboard, final: bool) -> None:
+        self.board = board
+        self.prices.add_history(board.prices, board.volume)
+        self.final_scores = final
 
 
 def whole_number(value: str, minimum: int, maximum: int, label: str) -> int:
@@ -81,28 +118,16 @@ def visible_choices(rows: list[Row], selected: int, capacity: int) -> list[Row]:
 class Application:
     def __init__(self, worker: HTTPWorker) -> None:
         self.worker = worker
-        self.screen = Screen.MENU
-        self.match: Match | None = None
-        self.overlay: Overlay | None = None
-        self.help = False
         self.running = True
-        self.selected = 0
-        self.editing = False
-        self.fields: list[Input] = []
-        self.amount = Input("Units")
-        self.score_offset = 0
-        self.notice = ""
         self.scope = Event()
-        self.pending: set[str] = set()
-        self.next_poll: dict[str, float] = {}
-        self.poll_errors: dict[str, str] = {}
+        self.open(Screen.MENU)
 
     def cancel_requests(self) -> None:
         self.scope.set()
         self.scope = Event()
-        self.pending.clear()
-        self.next_poll.clear()
-        self.poll_errors.clear()
+        self.pending: set[str] = set()
+        self.next_poll: dict[str, float] = {}
+        self.poll_errors: dict[str, str] = {}
 
     def close(self) -> None:
         self.scope.set()
@@ -111,14 +136,15 @@ class Application:
     def open(self, screen: Screen) -> None:
         self.cancel_requests()
         self.screen = screen
-        self.match = None
-        self.overlay = None
+        self.match: Match | None = None
+        self.overlay: Overlay | None = None
         self.help = False
         self.editing = False
         self.selected = 0
         self.score_offset = 0
         self.amount = Input("Units")
         self.notice = ""
+        self.fields: list[Input] = []
         if screen is Screen.HOST_SETUP:
             self.fields = [
                 Input("Server URL", DEFAULT_SERVER),
@@ -132,8 +158,6 @@ class Application:
                 Input("Game key"),
                 Input("Alias"),
             ]
-        else:
-            self.fields = []
 
     def open_match(self, lobby: Lobby) -> None:
         self.open(Screen.GAME)
@@ -164,9 +188,7 @@ class Application:
                 self.match.expired = True
                 self.overlay = None
                 self.cancel_requests()
-                self.notice = (
-                    "This lobby no longer exists. Press Esc to return to the menu."
-                )
+                self.notice = "This lobby no longer exists. Press Esc to return to the menu."
             elif action:
                 prefix = "Outcome unknown: " if result.uncertain else ""
                 self.notice = f"{prefix}{result}"
@@ -214,7 +236,7 @@ class Application:
             self.watch(
                 "roster",
                 lambda api: api.roster(game.lobby),
-                lambda roster: self.set_roster(game, roster),
+                lambda roster: setattr(game, "roster", roster),
             )
             return
         if game.status == "running" and not game.lobby.is_host:
@@ -223,25 +245,19 @@ class Application:
                 lambda api: api.quote(game.lobby),
                 lambda quote: self.set_quote(game, quote),
             )
-        if (game.finished and not game.final_scores) or (
-            not game.finished
-            and (
-                game.lobby.is_host
-                or self.overlay is Overlay.STANDINGS
-                or game.prices.incomplete
-            )
-        ):
+        if self.wants_scoreboard(game):
             final = game.finished
             self.watch(
                 "scoreboard",
                 lambda api: api.scoreboard(game.lobby),
-                lambda board: self.set_scoreboard(game, board, final),
+                lambda board: game.record(board, final),
                 interval=HISTORY_INTERVAL,
             )
 
-    @staticmethod
-    def set_roster(game: Match, roster: tuple[str, ...]) -> None:
-        game.roster = roster
+    def wants_scoreboard(self, game: Match) -> bool:
+        if game.finished:
+            return not game.final_scores
+        return game.lobby.is_host or self.overlay is Overlay.STANDINGS or game.prices.incomplete
 
     def set_quote(self, game: Match, quote: Quote) -> None:
         previous = game.prices.epoch
@@ -249,76 +265,56 @@ class Application:
         if quote.epoch > previous + 1:
             self.next_poll.pop("scoreboard", None)
 
-    @staticmethod
-    def set_scoreboard(game: Match, board: Scoreboard, final: bool) -> None:
-        game.board = board
-        game.prices.add_history(board.prices, board.volume)
-        game.final_scores = final
-
     def submit_form(self) -> None:
         try:
-            server = normalize_server(self.fields[0].value)
-            if self.screen is Screen.HOST_SETUP:
-                admin_key, epochs, timestep = (field.value for field in self.fields[1:])
-                if not admin_key:
-                    raise ValueError("Enter the server's admin key.")
-                epoch_count = whole_number(epochs, 60, 600, "Epochs")
-                tick_interval = whole_number(timestep, 1, 10, "Tick interval")
-                submitted = self.send(
-                    "connect",
-                    lambda api: api.create(
-                        server, admin_key, epoch_count, tick_interval
-                    ),
-                    self.open_match,
-                    action=True,
-                )
-            else:
-                game_key, alias = (field.value.strip() for field in self.fields[1:])
-                if not game_key:
-                    raise ValueError("Enter a game key.")
-                if not re.fullmatch(r"[a-zA-Z0-9]{3,20}", alias):
-                    raise ValueError("Alias must contain 3 to 20 letters or digits.")
-                submitted = self.send(
-                    "connect",
-                    lambda api: api.join(server, game_key, alias),
-                    self.open_match,
-                    action=True,
-                )
+            connect = self.connection()
         except ValueError as error:
             self.notice = str(error)
             return
-        if submitted:
+        if self.send("connect", connect, self.open_match, action=True):
             self.notice = "Connecting to server..."
 
+    def connection(self) -> Callable[[MarketAPI], Lobby]:
+        server = normalize_server(self.fields[0].value)
+        if self.screen is Screen.HOST_SETUP:
+            admin_key, epochs, interval = (field.value for field in self.fields[1:])
+            if not admin_key:
+                raise ValueError("Enter the server's admin key.")
+            epoch_count = whole_number(epochs, 60, 600, "Epochs")
+            tick_interval = whole_number(interval, 1, 10, "Tick interval")
+            return lambda api: api.create(server, admin_key, epoch_count, tick_interval)
+        game_key, alias = (field.value.strip() for field in self.fields[1:])
+        if not game_key:
+            raise ValueError("Enter a game key.")
+        if not re.fullmatch(r"[a-zA-Z0-9]{3,20}", alias):
+            raise ValueError("Alias must contain 3 to 20 letters or digits.")
+        return lambda api: api.join(server, game_key, alias)
+
     def host_action(self, game: Match, command: Literal["start", "stop"]) -> None:
+        starting = command == "start"
         if "host-action" in self.pending:
             self.notice = "A host action is already in progress."
             return
-        if command == "start" and (game.status != "waiting" or not game.roster):
+        if starting and (game.status != "waiting" or not game.roster):
             self.notice = "Start requires a waiting game with at least one player."
             return
-        if command == "stop" and (game.finished or game.expired):
+        if not starting and (game.finished or game.expired):
             self.notice = "There is no active game to stop."
             return
 
         def accepted(_: None) -> None:
-            self.set_status(game, "running" if command == "start" else "stopped")
-            self.notice = "Game started." if command == "start" else "Game stopped."
+            self.set_status(game, "running" if starting else "stopped")
+            self.notice = "Game started." if starting else "Game stopped."
             self.next_poll.pop("status", None)
 
         def failed(_: APIError) -> None:
             self.next_poll.pop("status", None)
 
         def request(api: MarketAPI) -> None:
-            if command == "start":
-                api.start(game.lobby)
-            else:
-                api.stop(game.lobby)
+            (api.start if starting else api.stop)(game.lobby)
 
         if self.send("host-action", request, accepted, action=True, failure=failed):
-            self.notice = (
-                "Starting game..." if command == "start" else "Stopping game..."
-            )
+            self.notice = "Starting game..." if starting else "Stopping game..."
 
     def trade(self, game: Match, position: int) -> None:
         side = "Buy" if position > 0 else "Sell"
@@ -349,9 +345,7 @@ class Application:
             self.notice = "An order is already being submitted."
 
     def handle(self, key: Key) -> None:
-        if key == curses.KEY_F1 or (
-            key == "?" and self.screen in (Screen.MENU, Screen.GAME)
-        ):
+        if key == curses.KEY_F1 or (key == "?" and self.screen in (Screen.MENU, Screen.GAME)):
             self.help = not self.help
             return
         if self.help:
@@ -363,9 +357,7 @@ class Application:
         elif key == ESCAPE and self.editing:
             self.editing = False
         elif key == ESCAPE:
-            if self.match is not None and not (
-                self.match.finished or self.match.expired
-            ):
+            if self.match is not None and not (self.match.finished or self.match.expired):
                 self.overlay = Overlay.LEAVE
             elif self.screen is not Screen.MENU:
                 self.open(Screen.MENU)
@@ -382,14 +374,15 @@ class Application:
         elif key in DOWN:
             self.selected = (self.selected + 1) % len(OPTIONS)
         elif key in ENTER:
-            if self.selected == 0:
-                self.open(Screen.HOST_SETUP)
-            elif self.selected == 1:
-                self.open(Screen.JOIN_SETUP)
-            elif self.selected == 2:
-                self.help = True
-            else:
-                self.running = False
+            match OPTIONS[self.selected]:
+                case "Host Game":
+                    self.open(Screen.HOST_SETUP)
+                case "Join Game":
+                    self.open(Screen.JOIN_SETUP)
+                case "Controls":
+                    self.help = True
+                case "Quit":
+                    self.running = False
         elif key in ("q", "Q"):
             self.running = False
 
@@ -397,25 +390,28 @@ class Application:
         if "connect" in self.pending:
             return
         steps = len(self.fields) + 1
-        on_field = self.selected < len(self.fields)
-        if self.editing:
+        field = self.fields[self.selected] if self.selected < len(self.fields) else None
+
+        def move(step: int) -> None:
+            self.editing = False
+            self.selected = (self.selected + step) % steps
+
+        if field and self.editing:
             if key in ENTER or key in (curses.KEY_DOWN, "\t"):
-                self.editing = False
-                self.selected = (self.selected + 1) % steps
+                move(1)
             elif key in (curses.KEY_UP, curses.KEY_BTAB):
-                self.editing = False
-                self.selected = (self.selected - 1) % steps
+                move(-1)
             else:
-                self.fields[self.selected].edit(key)
+                field.edit(key)
         elif key in UP or key == curses.KEY_BTAB:
-            self.selected = (self.selected - 1) % steps
+            move(-1)
         elif key in DOWN or key == "\t":
-            self.selected = (self.selected + 1) % steps
-        elif on_field and (key in ENTER or key in ("i", "a")):
+            move(1)
+        elif field and (key in ENTER or key in ("i", "a")):
             self.editing = True
-            self.fields[self.selected].cursor = len(self.fields[self.selected].value)
-        elif on_field and key == "\x15":
-            self.fields[self.selected].edit(key)
+            field.edit(curses.KEY_END)
+        elif field and key == "\x15":
+            field.edit(key)
         elif key in ENTER:
             self.submit_form()
 
@@ -485,15 +481,9 @@ class Application:
 
     def game_view(self, game: Match, height: int, width: int) -> View:
         lobby = game.lobby
-        title = Row(
-            f"[ MARKET MAYHEM / {'HOST' if lobby.is_host else 'PLAYER'} ]",
-            curses.A_BOLD,
-            centered=True,
-        )
+        title = heading(f"[ MARKET MAYHEM / {'HOST' if lobby.is_host else 'PLAYER'} ]")
         if game.expired:
-            return View(
-                (title, Row("Lobby expired.")), self.notice, "Esc Main menu | F1 Help"
-            )
+            return View((title, Row("Lobby expired.")), self.notice, "Esc Main menu | F1 Help")
         status = f"Status: {game.status}"
         if lobby.alias is not None:
             status += f"  |  Alias: {lobby.alias}"
@@ -517,14 +507,11 @@ class Application:
             rows.append(Row("Waiting for the host to start."))
         roster = "Players: " + (", ".join(game.roster) or "none yet")
         rows.extend(
-            Row(line)
-            for line in wrap(roster, width=max(1, width - 1), break_long_words=False)
+            Row(line) for line in wrap(roster, width=max(1, width - 1), break_long_words=False)
         )
         return View(tuple(rows), self.notice, "Esc Back | F1 Help")
 
-    def market_view(
-        self, game: Match, rows: list[Row], height: int, width: int
-    ) -> View:
+    def market_view(self, game: Match, rows: list[Row], height: int, width: int) -> View:
         if (quote := game.prices.latest) is None:
             rows.append(Row("Waiting for market price..."))
         else:
@@ -538,46 +525,29 @@ class Application:
             keys = "X Stop"
         else:
             leverage = "unknown" if game.leverage is None else f"{game.leverage:+d}"
-            rows.append(
-                Row(f"Accepted leverage: {leverage}  |  Order size: {game.order_size}")
-            )
+            rows.append(Row(f"Accepted leverage: {leverage}  |  Order size: {game.order_size}"))
             rows.append(Row(game.last_order))
             keys = "B Buy | S Sell | E Size"
         space = height - len(rows) - 2
         rows.extend(
-            Row(line, curses.A_BOLD)
-            for line in market_charts(game.prices, width - 1, space)
+            Row(line, curses.A_BOLD) for line in market_charts(game.prices, width - 1, space)
         )
-        return View(
-            tuple(rows), self.notice, f"Esc Back | F1 Help | {keys} | Tab Scores"
-        )
+        return View(tuple(rows), self.notice, f"Esc Back | F1 Help | {keys} | Tab Scores")
 
     def score_view(self, game: Match, height: int, width: int) -> View:
-        rows = [
-            Row(
-                "[ FINAL SCORES ]" if game.finished else "[ LIVE STANDINGS ]",
-                curses.A_BOLD,
-                centered=True,
-            )
-        ]
+        rows = [heading("[ FINAL SCORES ]" if game.finished else "[ LIVE STANDINGS ]")]
         if game.finished:
-            rows.append(
-                Row("Game completed." if game.status == "done" else "Game stopped.")
-            )
+            rows.append(Row("Game completed." if game.status == "done" else "Game stopped."))
         if game.board is None or (game.finished and not game.final_scores):
             rows.append(Row("Waiting for scores..."))
         elif not game.board.players:
             rows.append(Row("No scores yet."))
         else:
-            places = sorted(
-                game.board.players, key=lambda player: (-player.score, player.alias)
-            )
+            places = sorted(game.board.players, key=lambda player: (-player.score, player.alias))
             available = max(0, height - len(rows) - 2)
             offset = min(self.score_offset, len(places) - 1)
             name_width = max(3, min(20, width - 17))
-            for rank, player in enumerate(
-                places[offset : offset + available], offset + 1
-            ):
+            for rank, player in enumerate(places[offset : offset + available], offset + 1):
                 name = player.alias[:name_width]
                 rows.append(
                     Row(
@@ -589,50 +559,15 @@ class Application:
         return View(tuple(rows), self.notice, f"{back} | F1 Help | Arrows / j k Scroll")
 
     def view(self, height: int, width: int) -> View:
-        heading = Row("[ MARKET MAYHEM ]", curses.A_BOLD, centered=True)
         if self.help:
-            return View(
-                (
-                    Row("CONTROLS", curses.A_BOLD, centered=True),
-                    Row("Menus: arrows or j/k, Enter to select", centered=True),
-                    Row(
-                        "Forms: j/k move, Enter or i edits, Esc stops, Ctrl-U clears",
-                        centered=True,
-                    ),
-                    Row("Host: Enter starts; X asks to stop the match", centered=True),
-                    Row(
-                        "Trading: B buys, S sells, E changes the order size",
-                        centered=True,
-                    ),
-                    Row(
-                        "Tab opens live standings; arrows scroll the scores",
-                        centered=True,
-                    ),
-                    Row(
-                        "Charts: latest 30 ticks, then candles and volume (# up, : down)",
-                        centered=True,
-                    ),
-                    Row(
-                        "Esc goes back; Ctrl-C quits without stopping the game",
-                        centered=True,
-                    ),
-                ),
-                footer="Esc Close help | F1 Help",
-            )
-        if self.overlay is Overlay.STOP:
-            return View(
-                (heading, Row("Stop this game?")),
-                footer="Enter Stop | Esc Cancel | F1 Help",
-            )
-        if self.overlay is Overlay.LEAVE:
-            return View(
-                (heading, Row("Leave this lobby view? The server game will continue.")),
-                footer="Enter Leave | Esc Cancel | F1 Help",
-            )
+            return HELP_VIEW
+        if self.overlay in CONFIRMATIONS:
+            prompt, footer = CONFIRMATIONS[self.overlay]
+            return View((HEADING, Row(prompt)), footer=footer)
         if self.overlay is Overlay.ORDER_SIZE:
             return View(
                 (
-                    heading,
+                    HEADING,
                     Row("Set order size (1-20 units)"),
                     Row(self.amount.display(width, True), curses.A_REVERSE),
                 ),
@@ -640,71 +575,60 @@ class Application:
                 "Enter Apply | Esc Cancel | F1 Help",
             )
         if self.screen is Screen.MENU:
-            choices = [
-                Row(
-                    f" {'>' if i == self.selected else ' '} {option:<10} ",
-                    curses.A_REVERSE | curses.A_BOLD if i == self.selected else 0,
-                    centered=True,
-                )
-                for i, option in enumerate(OPTIONS)
-            ]
-            header = (
-                heading,
-                *art_rows("marketmayhem", width, height - len(choices) - 4),
-            )
-            return View(
-                (
-                    *header,
-                    *visible_choices(choices, self.selected, height - len(header) - 2),
-                ),
-                footer="Arrows / j k | Enter Select | F1 Help | q Quit",
-            )
+            return self.menu_view(height, width)
         if self.screen in (Screen.HOST_SETUP, Screen.JOIN_SETUP):
-            name = "Create Game" if self.screen is Screen.HOST_SETUP else "Join Game"
-            span = max(10, min(44, width - 2))
-            choices = [
-                Row(
-                    field.display(span, self.editing and i == self.selected).ljust(
-                        span
-                    )[:span],
-                    curses.A_REVERSE if i == self.selected else 0,
-                    centered=True,
-                )
-                for i, field in enumerate(self.fields)
-            ]
-            choices.append(
-                Row(
-                    f"[ {name} ]".center(span),
-                    curses.A_REVERSE if self.selected == len(self.fields) else 0,
-                    centered=True,
-                )
-            )
-            header = (
-                Row(f"[ {name.upper()} ]", curses.A_BOLD, centered=True),
-                *art_rows(
-                    name.lower().replace(" ", "_"), width, height - len(choices) - 4
-                ),
-            )
-            return View(
-                (
-                    *header,
-                    *visible_choices(choices, self.selected, height - len(header) - 2),
-                ),
-                self.notice,
-                "Esc Done | Enter Next | Ctrl-U Clear"
-                if self.editing
-                else "Esc Back | F1 Help | j k Move | Enter / i Edit",
-            )
-        if self.match is not None:
-            view = self.game_view(self.match, height, width)
-            if self.poll_errors:
-                error = next(iter(self.poll_errors.values()))
-                prefix = f"{view.notice} | " if view.notice else ""
-                return View(
-                    view.rows, f"{prefix}Could not refresh game: {error}", view.footer
-                )
+            return self.form_view(height, width)
+        if self.match is None:
+            return View((HEADING,))
+        view = self.game_view(self.match, height, width)
+        if not self.poll_errors:
             return view
-        return View((heading,))
+        error = next(iter(self.poll_errors.values()))
+        prefix = f"{view.notice} | " if view.notice else ""
+        return View(view.rows, f"{prefix}Could not refresh game: {error}", view.footer)
+
+    def menu_view(self, height: int, width: int) -> View:
+        choices = [
+            Row(
+                f" {'>' if i == self.selected else ' '} {option:<10} ",
+                curses.A_REVERSE | curses.A_BOLD if i == self.selected else 0,
+                centered=True,
+            )
+            for i, option in enumerate(OPTIONS)
+        ]
+        header = (HEADING, *art_rows("marketmayhem", width, height - len(choices) - 4))
+        rows = (*header, *visible_choices(choices, self.selected, height - len(header) - 2))
+        return View(rows, footer="Arrows / j k | Enter Select | F1 Help | q Quit")
+
+    def form_view(self, height: int, width: int) -> View:
+        name = "Create Game" if self.screen is Screen.HOST_SETUP else "Join Game"
+        span = max(10, min(44, width - 2))
+        choices = [
+            Row(
+                field.display(span, self.editing and i == self.selected).ljust(span)[:span],
+                curses.A_REVERSE if i == self.selected else 0,
+                centered=True,
+            )
+            for i, field in enumerate(self.fields)
+        ]
+        choices.append(
+            Row(
+                f"[ {name} ]".center(span),
+                curses.A_REVERSE if self.selected == len(self.fields) else 0,
+                centered=True,
+            )
+        )
+        header = (
+            heading(f"[ {name.upper()} ]"),
+            *art_rows(name.lower().replace(" ", "_"), width, height - len(choices) - 4),
+        )
+        rows = (*header, *visible_choices(choices, self.selected, height - len(header) - 2))
+        footer = (
+            "Esc Done | Enter Next | Ctrl-U Clear"
+            if self.editing
+            else "Esc Back | F1 Help | j k Move | Enter / i Edit"
+        )
+        return View(rows, self.notice, footer)
 
     def run(self, terminal: Terminal) -> None:
         try:
