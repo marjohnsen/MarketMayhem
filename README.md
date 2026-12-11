@@ -21,3 +21,7 @@ commands. Keep both the admin key and player key private.
 Run one server process (threads are fine), not multiple workers or replicas.
 Live games are in memory: restarting the server ends them, and old game keys
 no longer work even though SQLite retains the lobby records.
+
+The scoreboard returns a `players` object keyed by public aliases and a
+separate `price` object. Its price and portfolio series start at tick zero
+and include only completed ticks. Private player keys are never included.

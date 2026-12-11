@@ -35,6 +35,14 @@ class Exchange:
         with self.lock:
             return self.market.epoch, np.exp(self.sum_log_return) * self.start_price
 
+    def get_history(self) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        with self.lock:
+            end = self.market.epoch + 1
+            return self.market.log_return[:end].copy(), {
+                player_key: account["positions"][:end].copy()
+                for player_key, account in self.accounts.items()
+            }
+
     def trade(self, player_key: str, position: int) -> tuple[int, int]:
         with self.lock:
             if abs(self.accounts[player_key]["leverage"] + position) <= 10:

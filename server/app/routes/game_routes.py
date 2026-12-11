@@ -1,5 +1,3 @@
-from typing import Any, Dict
-
 import numpy as np
 from flask import Blueprint, Response, jsonify
 
@@ -63,8 +61,7 @@ def get_latest_price() -> Response:
     validators.validate_player_key()
     epoch, latest_price = game.exchange.get_latest_price()
 
-    response: Dict[str, int | float] = {"epoch": epoch, "price": latest_price}
-    return jsonify(response)
+    return jsonify({"epoch": epoch, "price": latest_price})
 
 
 @game_routes.route("/trade", methods=["POST"])
@@ -80,35 +77,30 @@ def trade() -> Response:
 @game_routes.route("/get_scoreboard", methods=["POST"])
 def get_scoreboard() -> Response:
     validators = GameValidators().require_fields(game_key=str)
-    engine = validators.get_game()
-    accounts = engine.exchange.accounts
-    market = engine.exchange.market
-    log_returns = market.log_return
-    start_price = engine.exchange.start_price
-
+    exchange = validators.get_game().exchange
+    log_returns, position_changes = exchange.get_history()
+    start_price = exchange.start_price
     price_series = np.exp(np.cumsum(log_returns)) * start_price
 
-    def forward_fill(arr: np.ndarray) -> np.ndarray:
-        mask = ~np.isnan(arr)
-        idx = np.maximum.accumulate(np.where(mask, np.arange(len(arr)), 0))
-        return arr[idx]
-
-    scoreboard: Dict[str, Any] = {}
-
-    for player_key, account in accounts.items():
-        player = Player.query.filter_by(game_key=validators.data["game_key"]).first()
-        player_name = player.name  # type: ignore
-        position_changes = np.array(account["positions"])
-        positions = forward_fill(np.cumsum(position_changes))
+    scores = {}
+    players = Player.query.filter_by(game_key=validators.data["game_key"]).all()
+    for player in players:
+        changes = position_changes.get(player.key)
+        if changes is None:
+            continue
+        positions = np.cumsum(changes)
         portfolio = start_price * np.exp(np.cumsum(positions * log_returns))
 
-        scoreboard[player_key] = {
+        scores[player.name] = {
             "positions": positions.tolist(),
             "portfolio": portfolio.tolist(),
-            "score": portfolio[-1],
-            "name": player_name,
+            "score": float(portfolio[-1]),
+            "name": player.name,
         }
 
-    scoreboard["price"] = {"series": price_series.tolist(), "start_price": start_price}
-
-    return jsonify(scoreboard)
+    return jsonify(
+        {
+            "players": scores,
+            "price": {"series": price_series.tolist(), "start_price": start_price},
+        }
+    )
