@@ -1,12 +1,15 @@
-from flask import Flask
+from flask import Flask, jsonify, request
 from app.config import Config
 from app.routes import routes
 from app.db import db
+from app.validators import abort_json
+from game import GameConflict
 
 
 def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
+    app.extensions["games"] = {}
 
     db.init_app(app)
 
@@ -14,5 +17,14 @@ def create_app():
         db.create_all()
 
     app.register_blueprint(routes)
+
+    @app.before_request
+    def require_single_process() -> None:
+        if request.is_multiprocess:
+            abort_json("Live games require a single server process.", 503)
+
+    @app.errorhandler(GameConflict)
+    def handle_game_conflict(error: GameConflict):
+        return jsonify({"error": str(error)}), 409
 
     return app

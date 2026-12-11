@@ -17,3 +17,7 @@ In another shell, set the same `ADMIN_KEY` and run `bash queries.sh start` from
 `server/` to create a game, join, and start it. The script requires `curl` and
 `jq` and prints the game and player keys for its `price`, `trade`, and `score`
 commands. Keep both the admin key and player key private.
+
+Run one server process (threads are fine), not multiple workers or replicas.
+Live games are in memory: restarting the server ends them, and old game keys
+no longer work even though SQLite retains the lobby records.

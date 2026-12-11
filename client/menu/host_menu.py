@@ -74,7 +74,7 @@ class ConnectedHostMenu(MenuInterface):
         action = self.nav(key)
         if action == Navigation.SELECT:
             if self.nav.pos == 0:
-                self._safe(lambda: cast(GameAPI, self.api[API.GAME]).game_status())
+                self._safe(lambda: cast(AdminAPI, self.api[API.ADMIN]).game_status())
             elif self.nav.pos == 1:
                 self._safe(lambda: cast(AdminAPI, self.api[API.ADMIN]).start_game())
             elif self.nav.pos == 2:

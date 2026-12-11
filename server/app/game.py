@@ -1,5 +1,7 @@
-from typing import Dict
+from flask import current_app
 
 from game.engine import GameEngine
 
-games: Dict[str, GameEngine] = {}
+
+def get_games() -> dict[str, GameEngine]:
+    return current_app.extensions["games"]

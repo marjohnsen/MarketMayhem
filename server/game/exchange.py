@@ -17,7 +17,7 @@ class Exchange:
         self.sum_log_return: float = 0
         self.start_price: float = 100
 
-        self.lock: threading.Lock = threading.Lock()
+        self.lock = threading.RLock()
 
         self.market.reference_players(self.accounts)
 

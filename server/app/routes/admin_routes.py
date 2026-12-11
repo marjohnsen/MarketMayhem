@@ -1,9 +1,7 @@
-from typing import Any, Dict
-
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify
 
 from app.db import db
-from app.game import games
+from app.game import get_games
 from app.models import Lobby, Player
 from app.validators import AdminValidators
 from game.engine import GameEngine
@@ -13,69 +11,43 @@ admin_routes = Blueprint("admin_routes", __name__)
 
 @admin_routes.route("/check_admin_connection", methods=["POST"])
 def check_admin_connection() -> Response:
-    data: Dict[str, Any] = request.get_json() or {}
-    validators = AdminValidators(data)
-    validators.require_fields(["admin_key"]).validate_admin_key().check_errors()
+    AdminValidators().require_fields(admin_key=str).validate_admin_key()
     return Response(status=200)
 
 
 @admin_routes.route("/create_game", methods=["POST"])
 def create_game() -> Response:
-    data: Dict[str, Any] = request.get_json() or {}
-    validators = AdminValidators(data)
-
-    (
-        validators.require_fields(["admin_key", "epochs", "timestep"])
+    validators = (
+        AdminValidators()
+        .require_fields(admin_key=str, epochs=int, timestep=int)
         .validate_admin_key()
         .validate_epochs()
         .validate_timestep()
-        .check_errors()
     )
+    game = GameEngine(validators.data["epochs"], validators.data["timestep"])
 
     lobby: Lobby = Lobby()
     db.session.add(lobby)
     db.session.commit()
 
-    games[lobby.key] = GameEngine(data["epochs"], data["timestep"])
-
-    response_data: Dict[str, str] = {
-        "game_key": lobby.key,
-    }
-    return jsonify(response_data)
+    get_games()[lobby.key] = game
+    return jsonify({"game_key": lobby.key})
 
 
 @admin_routes.route("/start_game", methods=["POST"])
 def start_game() -> Response:
-    data: Dict[str, Any] = request.get_json() or {}
-    validators = AdminValidators(data)
-
-    (
-        validators.require_fields(["admin_key", "game_key"])
-        .validate_admin_key()
-        .validate_game_key()
-        .validate_active_players()
-        .check_errors()
-    )
-
-    players = db.session.query(Player).filter_by(game_key=data["game_key"]).all()
-    player_keys = [player.key for player in players]
-    games[data["game_key"]].start(player_keys)
+    validators = AdminValidators().require_fields(admin_key=str, game_key=str).validate_admin_key()
+    game = validators.get_game()
+    with game.lock:
+        players = Player.query.filter_by(game_key=validators.data["game_key"]).all()
+        game.start([player.key for player in players])
 
     return jsonify({"message": "The game has started"})
 
 
 @admin_routes.route("/stop_game", methods=["POST"])
 def stop_game() -> Response:
-    data: Dict[str, Any] = request.get_json() or {}
-    validators = AdminValidators(data)
-
-    (
-        validators.require_fields(["admin_key", "game_key"])
-        .validate_admin_key()
-        .validate_game_key()
-        .check_errors()
-    )
-
-    games[data["game_key"]].stop()
+    validators = AdminValidators().require_fields(admin_key=str, game_key=str).validate_admin_key()
+    validators.get_game().stop()
 
     return jsonify({"message": "The game has stopped"})
