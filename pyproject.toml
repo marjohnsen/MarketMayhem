@@ -1,0 +1,23 @@
+[project]
+name = "marketmayhem"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = ["marketmayhem-client", "marketmayhem-server"]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.uv.sources]
+marketmayhem-client = { workspace = true }
+marketmayhem-server = { workspace = true }
+
+[tool.uv.workspace]
+members = ["client", "server"]
+
+[tool.pytest.ini_options]
+testpaths = ["client/tests", "server/tests"]
+pythonpath = ["client", "server"]
+
+[tool.ruff]
+line-length = 100
+src = ["client", "server"]

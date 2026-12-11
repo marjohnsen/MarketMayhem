@@ -1,5 +1,8 @@
 [project]
-requires-python = "==3.13.*"
+name = "marketmayhem-server"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = ["flask", "flask-sqlalchemy", "numpy", "python-dotenv"]
 
-[tool.ruff]
-line-length = 100
+[tool.uv]
+package = false

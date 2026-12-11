@@ -3,14 +3,12 @@ Submitted as a final project for CS50X: https://cs50.harvard.edu/x/2025/project/
 
 ## Run the server locally
 
-From `server/`, use Python 3.13:
+The project uses [uv](https://docs.astral.sh/uv/), which installs Python 3.13 and
+the dependencies on first use. From `server/`:
 
 ```sh
-python3.13 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
 export ADMIN_KEY='<choose a private admin key>'
-python run.py
+uv run run.py
 ```
 
 In another shell, set the same `ADMIN_KEY` and run `bash queries.sh start` from
@@ -34,14 +32,11 @@ above the leverage limit of 10 in either direction are rejected.
 
 ## Play in the terminal
 
-With the server running, use Python 3.13 on macOS or Linux. From the repository
-root, in a separate terminal:
+With the server running, start the client from `client/` on macOS or Linux, in a
+separate terminal:
 
 ```sh
-python3.13 -m venv client/.venv
-source client/.venv/bin/activate
-python -m pip install -r client/requirements.txt
-python client/main.py
+uv run main.py
 ```
 
 Choose **Host Game** and enter the server address, the server's `ADMIN_KEY`,
@@ -84,4 +79,12 @@ On a short terminal the candle chart shrinks to that one-line readout, and when
 there is no room to plot at all the client switches to a compact price display.
 If the server predates trading volume, the candles are drawn without volume.
 
-Run the client tests from `client/` with `python -m unittest discover tests`.
+## Development
+
+From the repository root, `uv sync` installs both apps and the dev tools:
+
+```sh
+uv run pytest
+uv run ruff check
+uv run ruff format
+```
