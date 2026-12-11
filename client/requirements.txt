@@ -1,5 +1,1 @@
-numpy
-plotext
-textual
-textual-dev
 requests
