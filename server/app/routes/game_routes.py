@@ -78,7 +78,7 @@ def trade() -> Response:
 def get_scoreboard() -> Response:
     validators = GameValidators().require_fields(game_key=str)
     exchange = validators.get_game().exchange
-    log_returns, position_changes = exchange.get_history()
+    log_returns, position_changes, trading_volume = exchange.get_history()
     start_price = exchange.start_price
     price_series = np.exp(np.cumsum(log_returns)) * start_price
 
@@ -101,6 +101,10 @@ def get_scoreboard() -> Response:
     return jsonify(
         {
             "players": scores,
-            "price": {"series": price_series.tolist(), "start_price": start_price},
+            "price": {
+                "series": price_series.tolist(),
+                "volume": trading_volume.tolist(),
+                "start_price": start_price,
+            },
         }
     )

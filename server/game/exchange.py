@@ -45,13 +45,19 @@ class Exchange:
         with self.lock:
             return self.market.epoch, float(np.exp(self.sum_log_return) * self.start_price)
 
-    def get_history(self) -> tuple[NDArray[np.float64], dict[str, NDArray[np.float64]]]:
+    def get_history(
+        self,
+    ) -> tuple[NDArray[np.float64], dict[str, NDArray[np.float64]], NDArray[np.float64]]:
         with self.lock:
             end = self.market.epoch + 1
-            return self.market.log_return[:end].copy(), {
-                player_key: account["positions"][:end].copy()
-                for player_key, account in self.accounts.items()
-            }
+            return (
+                self.market.log_return[:end].copy(),
+                {
+                    player_key: account["positions"][:end].copy()
+                    for player_key, account in self.accounts.items()
+                },
+                self.market.trading_volume[:end].copy(),
+            )
 
     def trade(self, player_key: str, position: int) -> tuple[int, int]:
         with self.lock:
