@@ -25,3 +25,7 @@ no longer work even though SQLite retains the lobby records.
 The scoreboard returns a `players` object keyed by public aliases and a
 separate `price` object. Its price and portfolio series start at tick zero
 and include only completed ticks. Private player keys are never included.
+
+Trades are signed integer changes to a player's position. Accepted orders
+are applied together on the next tick. Trades outside a running game or
+above the leverage limit of 10 in either direction are rejected.
