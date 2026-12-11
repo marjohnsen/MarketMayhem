@@ -1,2 +1,19 @@
 # MarketMayhem
 Submitted as a final project for CS50X: https://cs50.harvard.edu/x/2025/project/
+
+## Run the server locally
+
+From `server/`, use Python 3.13:
+
+```sh
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+export ADMIN_KEY='<choose a private admin key>'
+python run.py
+```
+
+In another shell, set the same `ADMIN_KEY` and run `bash queries.sh start` from
+`server/` to create a game, join, and start it. The script requires `curl` and
+`jq` and prints the game and player keys for its `price`, `trade`, and `score`
+commands. Keep both the admin key and player key private.
